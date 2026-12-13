@@ -524,7 +524,7 @@ int main(int argc, char** argv) {
         std::map<std::string, std::map<std::string, int>> rt_visual_ops;
         std::set<std::string> visual_action_names = {
             "SetAlphaCoefficient", "SetRGBCoefficient", "SetScale", "SetXScale",
-            "SetYScale", "SetAngle", "FlashDuring", "Hide", "Show"
+            "SetYScale", "SetAngle", "FlashDuring"
         };
         for (size_t fi = 0; fi < g->frames.size(); ++fi) {
             const auto& f = g->frames[fi];
@@ -715,6 +715,7 @@ int main(int argc, char** argv) {
                 int hy = im_it != g->images.end() ? im_it->second.hot_y : 0;
                 bool vis = od ? od->visible_at_start() : false;
                 bool cr = od ? od->create_at_start() : false;
+                bool spawned = (in.parent_type == 0 && cr);
                 bool offscreen = (in.x < 0 || in.x >= f.width || in.y < 0 || in.y >= f.height);
                 if (ii > 0) fj << ",\n";
                 fj << "    {\"instance_handle\":" << in.handle << ",\"oi\":" << in.oi
@@ -724,9 +725,38 @@ int main(int argc, char** argv) {
                    << ",\"parent_type\":" << in.parent_type << ",\"parent_handle\":" << in.parent_handle
                    << ",\"visible_at_start\":" << (vis ? "true" : "false")
                    << ",\"create_at_start\":" << (cr ? "true" : "false")
+                   << ",\"spawned_at_start\":" << (spawned ? "true" : "false")
                    << ",\"offscreen\":" << (offscreen ? "true" : "false")
                    << ",\"image_id\":" << img_id << ",\"w\":" << iw << ",\"h\":" << ih
                    << ",\"hot_x\":" << hx << ",\"hot_y\":" << hy << "}";
+            }
+            fj << "\n  ],\n  \"event_spawns\":[\n";
+            std::set<std::string> seen_spawns;
+            size_t sp_idx = 0;
+            for (const auto& gr : f.events.groups) {
+                for (const auto& act : gr.actions) {
+                    for (const auto& p : act.params) {
+                        if (p.code != pb::P_CREATE) continue;
+                        std::string parent_nm = p.pos.type_parent ? ev_obj_name(*g, p.pos.oi_parent) : std::string("frame");
+                        std::string k = std::to_string(p.oi) + "|" + std::to_string(p.pos.x) + "|" +
+                                        std::to_string(p.pos.y) + "|" + std::to_string(p.pos.layer) + "|" + parent_nm;
+                        if (!seen_spawns.insert(k).second) continue;
+                        const pb::ObjectDef* cod = g->object(p.oi);
+                        int img_id = cod ? first_valid_image_for_object(*g, *cod) : -1;
+                        auto im_it = img_id >= 0 ? g->images.find(img_id) : g->images.end();
+                        int iw = im_it != g->images.end() ? im_it->second.width : 0;
+                        int ih = im_it != g->images.end() ? im_it->second.height : 0;
+                        int hx = im_it != g->images.end() ? im_it->second.hot_x : 0;
+                        int hy = im_it != g->images.end() ? im_it->second.hot_y : 0;
+                        if (sp_idx++ > 0) fj << ",\n";
+                        fj << "    {\"oi\":" << p.oi
+                           << ",\"object_name\":" << json_esc(cod ? cod->name : ("oi_" + std::to_string(p.oi)))
+                           << ",\"x\":" << p.pos.x << ",\"y\":" << p.pos.y
+                           << ",\"layer\":" << p.pos.layer << ",\"parent\":" << json_esc(parent_nm)
+                           << ",\"image_id\":" << img_id << ",\"w\":" << iw << ",\"h\":" << ih
+                           << ",\"hot_x\":" << hx << ",\"hot_y\":" << hy << "}";
+                    }
+                }
             }
             fj << "\n  ]\n}\n";
             std::string ftext = fj.str();

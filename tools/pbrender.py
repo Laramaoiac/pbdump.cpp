@@ -340,9 +340,25 @@ def render_shader_board(root: Path, sh_data: dict, obj_map: dict, bank: BankCach
     sh.save(out_p, optimize=True)
 
 
+def paste_clipped(canvas: Image.Image, fg: Image.Image, dx: int, dy: int) -> None:
+    """Composites fg at (dx, dy) onto canvas, strictly clipped to canvas bounds."""
+    cw, ch = canvas.size
+    if dx >= cw or dy >= ch or dx + fg.width <= 0 or dy + fg.height <= 0:
+        return
+    sx0 = max(0, -dx)
+    sy0 = max(0, -dy)
+    sx1 = min(fg.width, cw - dx)
+    sy1 = min(fg.height, ch - dy)
+    if sx1 <= sx0 or sy1 <= sy0:
+        return
+    crop = fg.crop((sx0, sy0, sx1, sy1))
+    canvas.alpha_composite(crop, (dx + sx0, dy + sy0))
+
+
 def render_layouts(root: Path, frames_data: List[dict], bank: BankCache) -> None:
     out_dir = root / "layouts"
     out_dir.mkdir(parents=True, exist_ok=True)
+    dim_overlays = ("fx_black", "fx_white", "hud_black", "cutscene_flash", "hud_ipad", "fx_border_shadow", "shop_black")
     for fr in frames_data:
         idx = fr["frame_index"]
         slug = fr["slug"]
@@ -350,75 +366,95 @@ def render_layouts(root: Path, frames_data: List[dict], bank: BankCache) -> None
         fh = max(240, int(fr["height"]))
         scale = 2 if fw <= 480 else 1
         cw, ch = fw * scale, fh * scale
-        pad_l = 40
-        pad_t = 90
+        pad_l = 24
+        pad_t = 96
+        gap = 28
         sidebar_w = 560
-        W = pad_l + cw + 36 + sidebar_w
-        H = max(pad_t + ch + 40, 820)
+        W = pad_l + cw + gap + cw + gap + sidebar_w
+        H = max(pad_t + ch + 40, 860)
 
         bg_hex = fr.get("background_hex", "#000000")
         canvas = Image.new("RGBA", (W, H), BG)
         dr = ImageDraw.Draw(canvas)
+        static_insts = [it for it in fr["instances"] if it.get("spawned_at_start", it["parent_type"] == 0 and it["create_at_start"])]
+        templates = [it for it in fr["instances"] if not it.get("spawned_at_start", it["parent_type"] == 0 and it["create_at_start"])]
+        ev_spawns = [ev for ev in fr.get("event_spawns", []) if ev.get("parent") == "frame"]
+
         dr.text(
-            (16, 12),
+            (pad_l, 12),
             f"LAYOUT FRAME {idx:02d}: {fr['name']} ({fw}x{fh} @ scale {scale}x)",
             font=get_font(20),
             fill=ACCENT,
         )
         dr.text(
-            (16, 40),
-            f"Handle {fr['frame_handle']} | BG {bg_hex} | Mvt Base {fr['mvt_timer_base']} Hz | Layers {len(fr['layers'])} | Instances {len(fr['instances'])} | Event Groups {fr['event_groups_count']}",
+            (pad_l, 40),
+            f"Handle {fr['frame_handle']} | BG {bg_hex} | Mvt Base {fr['mvt_timer_base']} Hz | Layers {len(fr['layers'])} | "
+            f"Static={len(static_insts)} | Templates={len(templates)} | Frame CreateObject Spawns={len(ev_spawns)} | Events={fr['event_groups_count']}",
             font=get_font(12),
             fill=SUB,
         )
 
-        # Frame playfield rectangle
-        dr.rectangle([pad_l - 2, pad_t - 2, pad_l + cw + 1, pad_t + ch + 1], fill=bg_hex, outline="#ffd34d", width=2)
-
-        # Draw instances in layer order
-        layers_by_idx = {l["index"]: l for l in fr["layers"]}
-        insts_sorted = sorted(fr["instances"], key=lambda it: (it["layer"], it["instance_handle"]))
-        offscreen = []
-        drawn_count = 0
-
-        for it in insts_sorted:
+        # Panel A: Clipped Editor Static Instances (parent_type==0 & create_at_start)
+        panel_a = Image.new("RGBA", (cw, ch), bg_hex)
+        dr_a = ImageDraw.Draw(panel_a)
+        for it in sorted(static_insts, key=lambda x: (x["layer"], x["instance_handle"])):
             ix, iy = int(it["x"]), int(it["y"])
             iid = int(it.get("image_id", -1))
             hx, hy = int(it.get("hot_x", 0)), int(it.get("hot_y", 0))
-            iw, ih = int(it.get("w", 0)), int(it.get("h", 0))
-            if ix < -16 or ix > fw + 16 or iy < -16 or iy > fh + 16:
-                offscreen.append(it)
-                continue
-            dx = pad_l + (ix - hx) * scale
-            dy = pad_t + (iy - hy) * scale
             im = bank.get(iid) if iid >= 0 else None
             if im is not None:
                 sim = im.resize((max(1, im.width * scale), max(1, im.height * scale)), Image.NEAREST)
                 if not it.get("visible_at_start", True):
-                    sim.putalpha(sim.getchannel("A").point(lambda v: int(v * 0.45)))
-                # Paste clipped safely inside playfield area
-                canvas.alpha_composite(sim, (dx, dy))
-                if not it.get("visible_at_start", True):
-                    dr.rectangle([dx, dy, dx + sim.width, dy + sim.height], outline="#ff6b6b", width=1)
-                drawn_count += 1
+                    sim.putalpha(sim.getchannel("A").point(lambda v: int(v * 0.35)))
+                paste_clipped(panel_a, sim, (ix - hx) * scale, (iy - hy) * scale)
             else:
-                bx, by = pad_l + ix * scale, pad_t + iy * scale
-                dr.rectangle([bx - 12, by - 8, bx + 12, by + 8], outline="#64d2ff", width=1)
-                dr.text((bx - 10, by - 18), it["object_name"][:12], font=get_font(9), fill="#64d2ff")
+                bx, by = ix * scale, iy * scale
+                if -40 <= bx <= cw + 40 and -40 <= by <= ch + 40:
+                    dr_a.rectangle([bx - 12, by - 7, bx + 12, by + 7], outline="#64d2ff", width=1)
+                    dr_a.text((bx - 10, max(2, by - 17)), it["object_name"][:14], font=get_font(9), fill="#64d2ff")
 
-        # Viewport 320x480 guide and Y=415 floor guide on Game frames
-        vx = pad_l + ((fw - 320) // 2) * scale
-        dr.rectangle([vx, pad_t, vx + 320 * scale, pad_t + min(fh, 480) * scale], outline="#00ff88", width=2)
-        dr.text((vx + 6, pad_t + 6), "320x480 Classic Viewport Guide", font=get_font(11), fill="#00ff88")
-        if fh >= 568:
-            fy = pad_t + 415 * scale
-            dr.line([(pad_l, fy), (pad_l + cw, fy)], fill="#ff5555", width=2)
-            dr.text((pad_l + 6, fy - 14), "Hitbox Floor Y=415", font=get_font(11), fill="#ff5555")
+        # Panel B: Clipped Initial + Event-Driven CreateObject(parent="frame") Map
+        panel_b = panel_a.copy()
+        dr_b = ImageDraw.Draw(panel_b)
+        max_ev = 65 if idx in (1, 2, 3) else 120
+        for ev in ev_spawns[:max_ev]:
+            iid = int(ev.get("image_id", -1))
+            im = bank.get(iid) if iid >= 0 else None
+            ex, ey = int(ev["x"]), int(ev["y"])
+            hx, hy = int(ev.get("hot_x", 0)), int(ev.get("hot_y", 0))
+            oname = ev["object_name"]
+            if im is not None:
+                sim = im.resize((max(1, im.width * scale), max(1, im.height * scale)), Image.NEAREST)
+                if oname.lower().startswith(dim_overlays):
+                    sim.putalpha(sim.getchannel("A").point(lambda v: int(v * 0.15)))
+                paste_clipped(panel_b, sim, (ex - hx) * scale, (ey - hy) * scale)
+            mx, my = ex * scale, ey * scale
+            if 0 <= mx <= cw and 0 <= my <= ch:
+                dr_b.ellipse([mx - 3, my - 3, mx + 3, my + 3], fill="#ffd34d")
 
-        # Right sidebar: Layers + Off-screen Spawners/Templates
-        sx = pad_l + cw + 24
+        # Guides onto both panels
+        vx = ((fw - 320) // 2) * scale
+        for p_img, p_dr in ((panel_a, dr_a), (panel_b, dr_b)):
+            p_dr.rectangle([vx, 0, vx + 320 * scale - 1, min(fh, 480) * scale - 1], outline="#00ff88", width=2)
+            p_dr.text((vx + 6, 6), "320x480 Classic Viewport Guide", font=get_font(11), fill="#00ff88")
+            if fh >= 568:
+                fy = 415 * scale
+                p_dr.line([(0, fy), (cw, fy)], fill="#ff5555", width=2)
+                p_dr.text((6, fy - 14), "Hitbox Floor Y=415", font=get_font(11), fill="#ff5555")
+
+        ax, bx_off = pad_l, pad_l + cw + gap
+        dr.text((ax, pad_t - 20), f"A. EDITOR INITIAL INSTANCES ({len(static_insts)})", font=get_font(13), fill=ACCENT)
+        dr.rectangle([ax - 2, pad_t - 2, ax + cw + 1, pad_t + ch + 1], outline="#ffd34d", width=2)
+        canvas.alpha_composite(panel_a, (ax, pad_t))
+
+        dr.text((bx_off, pad_t - 20), f"B. EVENT CreateObject SPAWNS (showing {min(len(ev_spawns), max_ev)}/{len(ev_spawns)})", font=get_font(13), fill=ACCENT)
+        dr.rectangle([bx_off - 2, pad_t - 2, bx_off + cw + 1, pad_t + ch + 1], outline="#ffd34d", width=2)
+        canvas.alpha_composite(panel_b, (bx_off, pad_t))
+
+        # Panel C: Right Sidebar (Layers + Template Thumbnail Palette)
+        sx = bx_off + cw + gap
         sy = pad_t
-        dr.rectangle([sx - 8, sy - 8, sx + sidebar_w - 8, H - 20], fill=PANEL, outline=GRID_LINE)
+        dr.rectangle([sx - 10, sy - 8, sx + sidebar_w - 10, H - 20], fill=PANEL, outline=GRID_LINE)
         dr.text((sx, sy), "LAYERS & PARALLAX COEFFICIENTS", font=get_font(14), fill=ACCENT)
         sy += 24
         for ly in fr["layers"]:
@@ -428,23 +464,36 @@ def render_layouts(root: Path, frames_data: List[dict], bank: BankCache) -> None
                 font=get_font(11),
                 fill=TEXT,
             )
-            sy += 16
+            sy += 17
 
         sy += 12
-        dr.text((sx, sy), f"OFF-SCREEN / TEMPLATE INSTANCES ({len(offscreen)} total, {drawn_count} onscreen)", font=get_font(14), fill=ACCENT)
-        sy += 22
-        max_rows = (H - 36 - sy) // 14
-        for it in offscreen[:max_rows]:
-            vis_tag = "V" if it.get("visible_at_start") else "H"
-            dr.text(
-                (sx, sy),
-                f"L{it['layer']} {vis_tag} ({it['x']:4d},{it['y']:4d}) {it['object_name'][:32]}",
-                font=get_font(10),
-                fill=SUB if it.get("visible_at_start") else MUTED,
-            )
-            sy += 14
-        if len(offscreen) > max_rows:
-            dr.text((sx, sy), f"... + {len(offscreen) - max_rows} more in layouts/frame_{idx:02d}_{slug}.json", font=get_font(10), fill=ACCENT)
+        # Deduplicate template objects that carry sprites for thumbnail palette
+        uniq_tpl = []
+        seen_tpl = set()
+        for it in templates:
+            nm = it["object_name"]
+            if nm not in seen_tpl and int(it.get("image_id", -1)) >= 0:
+                seen_tpl.add(nm)
+                uniq_tpl.append(it)
+        dr.text((sx, sy), f"CREATE-OBJECT TEMPLATES PALETTE ({len(uniq_tpl)} unique sprites / {len(templates)} slots)", font=get_font(13), fill=ACCENT)
+        sy += 24
+        t_cols = 6
+        t_sz = 78
+        t_pad = 10
+        max_rows_avail = max(1, (H - 50 - sy) // (t_sz + 24))
+        max_cards = t_cols * max_rows_avail
+        for i, it in enumerate(uniq_tpl[:max_cards]):
+            tx = sx + (i % t_cols) * (t_sz + t_pad)
+            ty = sy + (i // t_cols) * (t_sz + 24)
+            dr.rectangle([tx, ty, tx + t_sz, ty + t_sz], fill=CELL, outline=GRID_LINE)
+            im = bank.get(int(it["image_id"]))
+            if im is not None:
+                t = im.copy()
+                t.thumbnail((t_sz - 6, t_sz - 6), Image.NEAREST if max(im.size) < t_sz else Image.LANCZOS)
+                canvas.alpha_composite(t, (tx + (t_sz - t.width) // 2, ty + (t_sz - t.height) // 2))
+            dr.text((tx, ty + t_sz + 2), it["object_name"][:13], font=get_font(9), fill=SUB)
+        if len(uniq_tpl) > max_cards:
+            dr.text((sx, H - 38), f"... + {len(uniq_tpl) - max_cards} more objects listed in frame_{idx:02d}_{slug}.json", font=get_font(11), fill=ACCENT)
 
         canvas.save(out_dir / f"layout_f{idx:02d}_{slug}.png", optimize=True)
 
