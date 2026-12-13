@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "core/cgbi.hpp"
-#include "core/game.hpp"
+#include "core/cci_parser.hpp"
 #include "miniz.h"
 
 namespace fs = std::filesystem;

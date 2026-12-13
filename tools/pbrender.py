@@ -65,17 +65,6 @@ def category_of(name: str, obj_type: int) -> str:
     return "system_debug_and_misc"
 
 
-DOG_OBJECTS = {
-    "player_dog",
-    "player_dog_gfx",
-    "fx_dog_die",
-    "en_chest_dog",
-    "fx_clac00",
-    "fx_impact_giantaxe",
-    "fx_takeaxe",
-}
-
-
 class BankCache:
     def __init__(self, bank_dir: Path):
         self.bank_dir = bank_dir
@@ -271,7 +260,7 @@ def make_showcase_gif(
     return True
 
 
-def render_shader_board(root: Path, sh_data: dict, obj_map: dict, bank: BankCache) -> None:
+def render_shader_board(root: Path, app_title: str, sh_data: dict, obj_map: dict, bank: BankCache) -> None:
     glsl_files = sorted(glob.glob(str(root / "shaders/glsl/*.[fv]sh")))
     gd_files = sorted(glob.glob(str(root / "shaders/godot4/*.gdshader")))
     code_lines: List[Tuple[str, str]] = []
@@ -290,7 +279,7 @@ def render_shader_board(root: Path, sh_data: dict, obj_map: dict, bank: BankCach
     H = 96 + col_h * 14 + 54 + grid_rows * 204 + 24
     sh = Image.new("RGBA", (W, H), BG)
     dr = ImageDraw.Draw(sh)
-    dr.text((12, 12), "ZORBIE - SHADERS & CLICKTEAM INK EFFECTS OVERVIEW (ENGLISH)", font=get_font(22), fill=ACCENT)
+    dr.text((12, 12), f"{app_title} - SHADERS & CLICKTEAM INK EFFECTS OVERVIEW", font=get_font(22), fill=ACCENT)
     dr.text(
         (12, 42),
         f"OpenGL ES 2.0 Shaders ({len(glsl_files)}) + Godot 4 Ports ({len(gd_files)}) + Static/Runtime Ink Objects ({len(ink_objs)})",
@@ -505,6 +494,10 @@ def main() -> int:
     root = Path(sys.argv[1])
     bank = BankCache(root / "images/bank")
 
+    app_hdr = json.loads((root / "data/app_header.json").read_text(encoding="utf-8"))
+    raw_name = Path(app_hdr.get("display_name") or "Clickteam Package").stem
+    app_title = re.sub(r"[^A-Za-z0-9._ -]+", " ", raw_name).strip().upper() or "CLICKTEAM PACKAGE"
+
     objects_list = json.loads((root / "data/objects.json").read_text(encoding="utf-8"))
     obj_by_name = {o["name"]: o for o in objects_list}
     sh_data = json.loads((root / "data/shaders_and_ink_effects.json").read_text(encoding="utf-8"))
@@ -524,7 +517,7 @@ def main() -> int:
     anim_map: Dict[str, Dict[Tuple[int, int], List[tuple]]] = collections.OrderedDict()
     slug_map: Dict[str, str] = {}
     with open(root / "data/animations_manifest.tsv", encoding="utf-8") as fh:
-        header = fh.readline()
+        fh.readline()
         for line in fh:
             cols = line.rstrip("\n").split("\t")
             oname, oslug, _h, a, d, _fi, iid, w, h, hx, hy, _ax, _ay, _mn, mx, rep, bt = cols
@@ -535,8 +528,6 @@ def main() -> int:
 
     cat_items: Dict[str, List[tuple]] = collections.defaultdict(list)
     cat_anim_gifs: Dict[str, List[tuple]] = collections.defaultdict(list)
-    dog_items: List[tuple] = []
-    dog_gifs: List[tuple] = []
 
     gif_count = 0
     sheet_count = 0
@@ -560,8 +551,6 @@ def main() -> int:
                 gif_count += 1
             if len(frames_meta) > 1:
                 cat_anim_gifs[cat].append((f"{oname} a{a}d{d}", frames_meta))
-                if oname in DOG_OBJECTS:
-                    dog_gifs.append((f"{oname} a{a}d{d}", frames_meta))
 
         # Generate per-object sheet
         sheet_im = make_object_sheet(oname, sh_desc_map.get(oname, ""), anims, bank)
@@ -575,8 +564,6 @@ def main() -> int:
         total_refs = sum(len(v) for v in anims.values())
         entry = (oname, bank.get(first_iid), f"{len(anims)} seqs | {total_refs} fr")
         cat_items[cat].append(entry)
-        if oname in DOG_OBJECTS:
-            dog_items.append(entry)
 
     # Counters (counter_frames.tsv)
     cnt_map: Dict[str, List[tuple]] = collections.OrderedDict()
@@ -596,13 +583,9 @@ def main() -> int:
             im = bank.get(iid)
             if im is not None:
                 frames_meta.append((im, hx, hy))
-        if len(frames_meta) > 1:
+        if frames_meta:
             build_hotspot_gif(frames_meta, 25, root / "gifs/counters" / f"{oslug}.gif")
             gif_count += 1
-        elif len(frames_meta) == 1:
-            build_hotspot_gif(frames_meta, 25, root / "gifs/counters" / f"{oslug}.gif")
-            gif_count += 1
-        # Counter sheet
         fake_anims = {(0, 0): [(x[0], x[1], x[2], x[3], x[4], 25, 0, 0) for x in fr]}
         c_sh = make_object_sheet(f"{oname} [{fr[0][5]}]", sh_desc_map.get(oname, ""), fake_anims, bank)
         cp = root / "sheets/counters" / f"{oslug}.png"
@@ -611,19 +594,18 @@ def main() -> int:
         sheet_count += 1
         cnt_items.append((oname, bank.get(fr[0][0]), f"{len(fr)} fr ({fr[0][5]})"))
 
-    # Category Index Boards (13 clean boards covering 100% of assets)
+    # Category Index Boards
     board_specs = [
-        ("INDEX_PLAYER_AND_WEAPONS.png", "ZORBIE - PLAYER, WEAPONS & COMPANION", cat_items["player_and_weapons"]),
-        ("INDEX_DOG_COMPANION.png", "ZORBIE - DOG COMPANION & FETCH FX", dog_items),
-        ("INDEX_ENEMIES_AND_BOSSES.png", "ZORBIE - ENEMIES, DEMI-BOSSES & BOSSES", cat_items["enemies_and_bosses"]),
-        ("INDEX_EFFECTS_FX.png", "ZORBIE - VISUAL EFFECTS (FX)", cat_items["effects_fx"]),
-        ("INDEX_BACKGROUNDS.png", "ZORBIE - BACKGROUNDS & PARALLAX LAYERS", cat_items["backgrounds"]),
-        ("INDEX_HUD_AND_UI.png", "ZORBIE - HUD, BUTTONS & OVERLAYS", cat_items["hud_and_ui"]),
-        ("INDEX_COUNTERS.png", "ZORBIE - IMAGE-BASED COUNTERS & SCORE DIGITS", cnt_items),
-        ("INDEX_SHOP_AND_ECONOMY.png", "ZORBIE - SHOP UI & UPGRADE CARDS", cat_items["shop_and_economy"]),
-        ("INDEX_ITEMS_FOOD_AND_BONUS.png", "ZORBIE - ITEMS, FOOD, CHESTS & BONUS MINIGAMES", cat_items["items_food_and_bonus"]),
-        ("INDEX_INTRO_CUTSCENES_CREDITS.png", "ZORBIE - INTRO, CUTSCENES, CREDITS & ENDINGS", cat_items["intro_cutscenes_credits"]),
-        ("INDEX_SYSTEM_DEBUG_AND_TRASH.png", "ZORBIE - SYSTEM COLLIDERS, DEBUG & UNUSED OBJECTS", cat_items["system_debug_and_misc"]),
+        ("INDEX_PLAYER_AND_WEAPONS.png", f"{app_title} - PLAYER, WEAPONS & ALLIES", cat_items["player_and_weapons"]),
+        ("INDEX_ENEMIES_AND_BOSSES.png", f"{app_title} - ENEMIES, DEMI-BOSSES & BOSSES", cat_items["enemies_and_bosses"]),
+        ("INDEX_EFFECTS_FX.png", f"{app_title} - VISUAL EFFECTS (FX)", cat_items["effects_fx"]),
+        ("INDEX_BACKGROUNDS.png", f"{app_title} - BACKGROUNDS & PARALLAX LAYERS", cat_items["backgrounds"]),
+        ("INDEX_HUD_AND_UI.png", f"{app_title} - HUD, BUTTONS & OVERLAYS", cat_items["hud_and_ui"]),
+        ("INDEX_COUNTERS.png", f"{app_title} - IMAGE-BASED COUNTERS & DIGITS", cnt_items),
+        ("INDEX_SHOP_AND_ECONOMY.png", f"{app_title} - SHOP UI & UPGRADE CARDS", cat_items["shop_and_economy"]),
+        ("INDEX_ITEMS_FOOD_AND_BONUS.png", f"{app_title} - ITEMS, FOOD, CHESTS & BONUS MINIGAMES", cat_items["items_food_and_bonus"]),
+        ("INDEX_INTRO_CUTSCENES_CREDITS.png", f"{app_title} - INTRO, CUTSCENES, CREDITS & ENDINGS", cat_items["intro_cutscenes_credits"]),
+        ("INDEX_SYSTEM_DEBUG_AND_TRASH.png", f"{app_title} - SYSTEM COLLIDERS, DEBUG & UNUSED OBJECTS", cat_items["system_debug_and_misc"]),
     ]
     for fn, title, items in board_specs:
         if items:
@@ -636,7 +618,7 @@ def main() -> int:
         orphan_items.append((f"img_{iid:04d}", bank.get(iid), f"{o['width']}x{o['height']} h({o['hot_x']},{o['hot_y']})"))
     if orphan_items:
         make_index_board(
-            "ZORBIE - UNREFERENCED / HIDDEN IMAGE BANK ENTRIES",
+            f"{app_title} - UNREFERENCED / HIDDEN IMAGE BANK ENTRIES",
             f"{len(orphan_items)} orphan CH_IMAGES frames not linked in any Active animation or Counter",
             orphan_items,
             root / "sheets/INDEX_ORPHAN_HIDDEN_IMAGES.png",
@@ -650,7 +632,7 @@ def main() -> int:
         bundle_items.append((bp.name, im, f"{im.width}x{im.height}"))
     if bundle_items:
         make_index_board(
-            "ZORBIE - UNCRUSHED iOS APP BUNDLE UI & ICONS",
+            f"{app_title} - UNCRUSHED iOS APP BUNDLE UI & ICONS",
             f"{len(bundle_items)} standard RGBA PNGs uncrushed from Apple CgBI / app root",
             bundle_items,
             root / "sheets/INDEX_APP_BUNDLE_UI.png",
@@ -658,25 +640,24 @@ def main() -> int:
             thumb=170,
         )
 
-    # 10 Animated Category Showcase GIFs
+    # Animated Category Showcase GIFs
     showcase_specs = [
-        ("showcase_01_player_and_weapons.gif", "ZORBIE - PLAYER & WEAPONS", cat_anim_gifs["player_and_weapons"]),
-        ("showcase_02_dog_companion.gif", "ZORBIE - DOG COMPANION & FX", dog_gifs),
-        ("showcase_03_enemies_and_bosses.gif", "ZORBIE - ENEMIES & BOSSES", cat_anim_gifs["enemies_and_bosses"]),
-        ("showcase_04_effects_fx.gif", "ZORBIE - VISUAL EFFECTS (FX)", cat_anim_gifs["effects_fx"]),
-        ("showcase_05_backgrounds.gif", "ZORBIE - ANIMATED BACKGROUNDS", cat_anim_gifs["backgrounds"]),
-        ("showcase_06_hud_and_ui.gif", "ZORBIE - HUD & UI", cat_anim_gifs["hud_and_ui"]),
-        ("showcase_07_shop_and_economy.gif", "ZORBIE - SHOP UI", cat_anim_gifs["shop_and_economy"]),
-        ("showcase_08_items_food_and_bonus.gif", "ZORBIE - ITEMS, FOOD & BONUS", cat_anim_gifs["items_food_and_bonus"]),
-        ("showcase_09_intro_cutscenes_credits.gif", "ZORBIE - INTRO, CUTSCENES & CREDITS", cat_anim_gifs["intro_cutscenes_credits"]),
-        ("showcase_10_system_debug_and_misc.gif", "ZORBIE - SYSTEM & MISC", cat_anim_gifs["system_debug_and_misc"]),
+        ("showcase_01_player_and_weapons.gif", f"{app_title} - PLAYER & WEAPONS", cat_anim_gifs["player_and_weapons"]),
+        ("showcase_02_enemies_and_bosses.gif", f"{app_title} - ENEMIES & BOSSES", cat_anim_gifs["enemies_and_bosses"]),
+        ("showcase_03_effects_fx.gif", f"{app_title} - VISUAL EFFECTS (FX)", cat_anim_gifs["effects_fx"]),
+        ("showcase_04_backgrounds.gif", f"{app_title} - ANIMATED BACKGROUNDS", cat_anim_gifs["backgrounds"]),
+        ("showcase_05_hud_and_ui.gif", f"{app_title} - HUD & UI", cat_anim_gifs["hud_and_ui"]),
+        ("showcase_06_shop_and_economy.gif", f"{app_title} - SHOP UI", cat_anim_gifs["shop_and_economy"]),
+        ("showcase_07_items_food_and_bonus.gif", f"{app_title} - ITEMS, FOOD & BONUS", cat_anim_gifs["items_food_and_bonus"]),
+        ("showcase_08_intro_cutscenes_credits.gif", f"{app_title} - INTRO, CUTSCENES & CREDITS", cat_anim_gifs["intro_cutscenes_credits"]),
+        ("showcase_09_system_debug_and_misc.gif", f"{app_title} - SYSTEM & MISC", cat_anim_gifs["system_debug_and_misc"]),
     ]
     showcase_count = 0
     for fn, title, lst in showcase_specs:
         if lst and make_showcase_gif(title, lst, root / "gifs/showcases" / fn):
             showcase_count += 1
 
-    render_shader_board(root, sh_data, obj_by_name, bank)
+    render_shader_board(root, app_title, sh_data, obj_by_name, bank)
     render_layouts(root, frames_data, bank)
 
     print(

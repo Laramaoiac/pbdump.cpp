@@ -16,7 +16,7 @@
 #include <vector>
 
 #include "core/cgbi.hpp"
-#include "core/game.hpp"
+#include "core/cci_parser.hpp"
 #include "core/names.hpp"
 #include "core/package.hpp"
 

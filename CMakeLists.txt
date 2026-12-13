@@ -16,7 +16,7 @@ target_include_directories(pb_miniz PUBLIC third_party/miniz)
 add_library(pb_core STATIC
     src/core/bytes.cpp
     src/core/cgbi.cpp
-    src/core/game.cpp
+    src/core/cci_parser.cpp
     src/core/names.cpp
     src/core/package.cpp
 )
