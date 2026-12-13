@@ -1,0 +1,11 @@
+build/
+*.o
+*.a
+*.out
+pbdump
+pbdump_smoke_test
+.DS_Store
+__pycache__/
+*.pyc
+tmp/
+out/
